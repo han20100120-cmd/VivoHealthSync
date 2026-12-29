@@ -27,7 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -105,7 +105,7 @@ private val GlassBar = Color.White.copy(alpha = 0.68f)
 
 private enum class GlassTab(val label: String, val icon: ImageVector) {
     Sync("同步", Icons.Filled.Refresh),
-    Data("数据", Icons.Filled.BarChart),
+    Data("数据", Icons.Filled.List),
     Settings("设置", Icons.Filled.Settings),
 }
 
@@ -142,13 +142,16 @@ private fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> 
     }
 }
 
+@Composable
 private fun glassTitleStyle() = MaterialTheme.typography.titleMedium.copy(
     fontWeight = FontWeight.SemiBold,
     color = GlassInk,
 )
 
+@Composable
 private fun glassBodyStyle() = MaterialTheme.typography.bodyMedium.copy(color = GlassInk)
 
+@Composable
 private fun glassCaptionStyle() = MaterialTheme.typography.bodySmall.copy(color = GlassSecondary)
 
 @OptIn(ExperimentalMaterial3Api::class)
