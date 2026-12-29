@@ -12,8 +12,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,15 +56,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import io.github.blockman3063.vhsync.core.HcClient
 import io.github.blockman3063.vhsync.core.PreviewSnapshot
 import io.github.blockman3063.vhsync.core.PreviewStore
@@ -93,15 +100,10 @@ private val CLOCK_FMT: DateTimeFormatter =
  */
 
 // ── Liquid Glass 色板 ───────────────────────────────────────────────
-private val GlassBlue = Color(0xFF007AFF)
-private val GlassMint = Color(0xFF2EC4B6)
-private val GlassGreen = Color(0xFF34C759)
 private val GlassRed = Color(0xFFFF3B30)
 private val GlassInk = Color(0xFF1C1C1E)
 private val GlassSecondary = Color(0xFF8E8E93)
 private val GlassCard = Color.White.copy(alpha = 0.58f)
-private val GlassCardBorder = Color.White.copy(alpha = 0.75f)
-private val GlassBar = Color.White.copy(alpha = 0.68f)
 
 private enum class GlassTab(val label: String, val icon: ImageVector) {
     Sync("同步", Icons.Filled.Refresh),
@@ -117,8 +119,8 @@ private fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> 
             .shadow(
                 elevation = 10.dp,
                 shape = RoundedCornerShape(28.dp),
-                ambientColor = Color(0xFF007AFF).copy(alpha = 0.10f),
-                spotColor = Color(0xFF007AFF).copy(alpha = 0.08f),
+                ambientColor = Color.Black.copy(alpha = 0.08f),
+                spotColor = Color.Black.copy(alpha = 0.06f),
             )
             .clip(RoundedCornerShape(28.dp))
             .background(
@@ -182,29 +184,42 @@ fun VHSyncScreen() {
         SyncEngine.pingReader()
     }
 
-    Box(
+    // 悬浮栏可拖动：手指按住拖动即可把它移到屏幕任意位置，松手停在原地。
+    // 拖动范围限制在屏幕内，不会拖出屏幕外。
+    val density = LocalDensity.current
+    var barOffset by remember { mutableStateOf(Offset.Zero) }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFFF2F2F7), Color(0xFFEAF6F5), Color(0xFFF2F2F7))
+                    listOf(Color(0xFFF5F5F7), Color(0xFFEDEDEF), Color(0xFFF5F5F7))
                 )
             )
     ) {
+        val maxWpx = with(density) { maxWidth.toPx() }
+        val maxHpx = with(density) { maxHeight.toPx() }
+        val barWpx = maxWpx - with(density) { 48.dp.toPx() }
+        val barHpx = with(density) { 96.dp.toPx() }
+        val minX = -(maxWpx - barWpx) / 2f
+        val maxX = (maxWpx - barWpx) / 2f
+        val minY = -(maxHpx - barHpx - with(density) { 28.dp.toPx() })
+        val maxY = 0f
         // 背景里的两团柔和色光，透过玻璃卡片产生折射感
         Box(
             modifier = Modifier
                 .size(280.dp)
                 .graphicsLayer { translationX = 260f; translationY = -60f }
                 .blur(72.dp)
-                .background(GlassBlue.copy(alpha = 0.28f), CircleShape)
+                .background(Color.White.copy(alpha = 0.55f), CircleShape)
         )
         Box(
             modifier = Modifier
                 .size(240.dp)
                 .graphicsLayer { translationX = -80f; translationY = 900f }
                 .blur(72.dp)
-                .background(GlassMint.copy(alpha = 0.30f), CircleShape)
+                .background(Color(0xFFE5E5EA).copy(alpha = 0.65f), CircleShape)
         )
 
         AnimatedContent(
@@ -266,7 +281,7 @@ fun VHSyncScreen() {
                                         onClick = { openHcAuth() },
                                         modifier = Modifier.fillMaxWidth(),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = GlassBlue,
+                                            containerColor = GlassInk,
                                             contentColor = Color.White,
                                         ),
                                         shape = RoundedCornerShape(18.dp),
@@ -300,33 +315,71 @@ fun VHSyncScreen() {
             }
         }
 
-        // ── 悬浮式液态玻璃导航栏：胶囊形，不贴底 ──
+        // ── 悬浮式液态玻璃导航栏：胶囊形，不贴底，可拖动 ──
+        // 液态玻璃质感：半透明渐变 + 顶部高光 + 斜向反光 + 柔和阴影，
+        // 背景里的色光透过它会产生折射感。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .offset { IntOffset(barOffset.x.roundToInt(), barOffset.y.roundToInt()) }
+                .pointerInput(maxWpx, maxHpx) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        barOffset = Offset(
+                            (barOffset.x + dragAmount.x).coerceIn(minX, maxX),
+                            (barOffset.y + dragAmount.y).coerceIn(minY, maxY),
+                        )
+                    }
+                }
                 .padding(start = 24.dp, end = 24.dp, bottom = 28.dp)
                 .shadow(
                     elevation = 18.dp,
                     shape = RoundedCornerShape(50),
-                    ambientColor = Color(0xFF007AFF).copy(alpha = 0.16f),
+                    ambientColor = Color.Black.copy(alpha = 0.14f),
                     spotColor = Color.Black.copy(alpha = 0.10f),
                 )
                 .clip(RoundedCornerShape(50))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.82f),
-                            Color.White.copy(alpha = 0.58f),
+                            Color.White.copy(alpha = 0.85f),
+                            Color.White.copy(alpha = 0.60f),
                         )
                     )
                 )
-                .padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+            // 斜向反光：模拟玻璃表面的光线折射
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.0f),
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // 拖动把手
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.18f))
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                 GlassTab.entries.forEach { item ->
                     val selected = tab == item
                     val scale by animateFloatAsState(
@@ -338,7 +391,7 @@ fun VHSyncScreen() {
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .clip(RoundedCornerShape(50))
                             .background(
-                                if (selected) GlassBlue.copy(alpha = 0.14f)
+                                if (selected) GlassInk.copy(alpha = 0.10f)
                                 else Color.Transparent
                             )
                             .clickable { tab = item }
@@ -351,18 +404,19 @@ fun VHSyncScreen() {
                             Icon(
                                 item.icon,
                                 contentDescription = item.label,
-                                tint = if (selected) GlassBlue else GlassSecondary,
+                                tint = if (selected) GlassInk else GlassSecondary,
                                 modifier = Modifier.size(22.dp),
                             )
                             Text(
                                 item.label,
                                 fontSize = 14.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) GlassBlue else GlassSecondary,
+                                color = if (selected) GlassInk else GlassSecondary,
                             )
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -417,9 +471,9 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
                 .fillMaxWidth()
                 .height(56.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = GlassBlue,
+                containerColor = GlassInk,
                 contentColor = Color.White,
-                disabledContainerColor = GlassBlue.copy(alpha = 0.4f),
+                disabledContainerColor = GlassInk.copy(alpha = 0.4f),
             ),
             shape = RoundedCornerShape(28.dp),
         ) {
@@ -433,7 +487,7 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
             Text(
                 "已通知读取端，正在读取并写入，通常几秒内完成。",
                 style = glassCaptionStyle(),
-                color = GlassBlue,
+                color = GlassSecondary,
             )
         }
     }
@@ -442,7 +496,7 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
 /** 一个小小的状态点 + 文字。 */
 @Composable
 private fun StatusDot(label: String, ok: Boolean) {
-    val color = if (ok) GlassGreen else GlassSecondary
+    val color = if (ok) GlassInk else GlassSecondary
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -520,7 +574,7 @@ private fun IntervalCard(
                 onCheckedChange = onKeepAlive,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = GlassGreen,
+                    checkedTrackColor = GlassInk,
                     uncheckedThumbColor = Color.White,
                     uncheckedTrackColor = Color(0xFFE5E5EA),
                 ),
@@ -549,17 +603,17 @@ private fun ChipRow(
                 label = { Text(label) },
                 shape = RoundedCornerShape(50),
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = GlassBlue.copy(alpha = 0.14f),
-                    selectedLabelColor = GlassBlue,
+                    selectedContainerColor = GlassInk.copy(alpha = 0.10f),
+                    selectedLabelColor = GlassInk,
                     containerColor = Color.White.copy(alpha = 0.55f),
                     labelColor = GlassInk,
                 ),
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = value == selected,
-                    borderColor = if (value == selected) GlassBlue.copy(alpha = 0.4f)
+                    borderColor = if (value == selected) GlassInk.copy(alpha = 0.35f)
                     else Color.White.copy(alpha = 0.8f),
-                    selectedBorderColor = GlassBlue.copy(alpha = 0.4f),
+                    selectedBorderColor = GlassInk.copy(alpha = 0.35f),
                     borderWidth = 1.dp,
                     selectedBorderWidth = 1.dp,
                 ),
@@ -593,7 +647,7 @@ private fun PreviewCard(ctx: android.content.Context) {
                 .fillMaxWidth()
                 .height(52.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = GlassMint,
+                containerColor = GlassInk,
                 contentColor = Color.White,
             ),
             shape = RoundedCornerShape(26.dp),
