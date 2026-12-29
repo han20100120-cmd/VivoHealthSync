@@ -61,11 +61,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import io.github.blockman3063.vhsync.core.HcClient
 import io.github.blockman3063.vhsync.core.PreviewSnapshot
 import io.github.blockman3063.vhsync.core.PreviewStore
@@ -92,10 +87,10 @@ private val CLOCK_FMT: DateTimeFormatter =
  * iOS 26 Liquid Glass 风格。
  *
  * 底部导航栏：独立悬浮胶囊，不贴底、不随手拖动移位；左右滑动内容区
- * （HorizontalPager）即可切换页面，点导航栏也能切换。导航栏用 Haze
- * 做真实 backdrop blur：背景内容透过玻璃呈现并产生景深模糊，再叠加
- * 顶部高光、斜向反光、柔和阴影，营造液态玻璃的折射感。
- * Android 没有 iOS 的原生 Liquid Glass API，这里用 Haze 自定义实现。
+ * （HorizontalPager）即可切换页面，点导航栏也能切换。导航栏用半透明
+ * 渐变 + 顶部高光 + 斜向反光 + 柔和阴影模拟液态玻璃质感。
+ * （注：曾试过 Haze 库做真实 backdrop blur，但点「数据」「设置」页签
+ * 会闪退，已改回半透明玻璃实现。）
  * 配色以黑白灰为主（只留红色作错误提示），适配浅色 / 深色模式。
  * 功能不变：vivo 健康 → Health Connect 单向同步，不做双向同步。
  */
@@ -202,8 +197,6 @@ fun VHSyncScreen() {
     }
 
     val dark = isSystemInDarkTheme()
-    // 液态玻璃的模糊源：内容区；模糊效果：悬浮导航栏。
-    val hazeState = remember { HazeState() }
     val pagerState = rememberPagerState(
         initialPage = 0,
         pageCount = { GlassTab.entries.size },
@@ -255,9 +248,7 @@ fun VHSyncScreen() {
         // 内容区：左右滑动即可切换页面（拖动切换，不用点导航栏）
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = hazeState),
+            modifier = Modifier.fillMaxSize(),
         ) { page ->
             val current = GlassTab.entries[page]
             LazyColumn(
@@ -341,8 +332,7 @@ fun VHSyncScreen() {
         }
 
         // ── 悬浮式液态玻璃导航栏：胶囊形，不贴底，固定位置 ──
-        // 真实 backdrop blur（Haze）+ 顶部高光 + 斜向反光 + 柔和阴影，
-        // 背景内容透过玻璃呈现并产生景深模糊。
+        // 半透明渐变 + 顶部高光 + 斜向反光 + 柔和阴影，模拟液态玻璃。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -355,21 +345,20 @@ fun VHSyncScreen() {
                     spotColor = Color.Black.copy(alpha = 0.10f),
                 )
                 .clip(RoundedCornerShape(50))
-                .hazeEffect(
-                    state = hazeState,
-                    style = HazeStyle(
-                        backgroundColor = if (dark) {
-                            Color(0xFF2C2C2E).copy(alpha = 0.45f)
+                .background(
+                    Brush.verticalGradient(
+                        if (dark) {
+                            listOf(
+                                Color(0xFF3A3A3C).copy(alpha = 0.85f),
+                                Color(0xFF2C2C2E).copy(alpha = 0.75f),
+                            )
                         } else {
-                            Color.White.copy(alpha = 0.45f)
-                        },
-                        tint = HazeTint(
-                            if (dark) Color.Black.copy(alpha = 0.15f)
-                            else Color.White.copy(alpha = 0.20f)
-                        ),
-                        blurRadius = 28.dp,
-                        noiseFactor = 0f,
-                    ),
+                            listOf(
+                                Color.White.copy(alpha = 0.85f),
+                                Color.White.copy(alpha = 0.62f),
+                            )
+                        }
+                    )
                 )
                 .border(
                     width = 1.dp,
