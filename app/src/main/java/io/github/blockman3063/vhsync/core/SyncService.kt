@@ -41,7 +41,8 @@ import kotlinx.coroutines.launch
  */
 class SyncService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceJob = SupervisorJob()
+    private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
     private var watchdogJob: Job? = null
 
     /** 上次发「读取端静默」提醒的时间，1 小时内不重复打扰。 */
@@ -171,7 +172,7 @@ class SyncService : Service() {
     override fun onDestroy() {
         Log.i(TAG, "服务销毁")
         watchdogJob?.cancel()
-        serviceScope.cancel()
+        serviceJob.cancel()
         super.onDestroy()
     }
 
