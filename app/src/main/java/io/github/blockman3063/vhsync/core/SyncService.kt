@@ -10,6 +10,13 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * 数据接收端的主进程侧（前台服务）。
@@ -34,12 +41,93 @@ import android.util.Log
  */
 class SyncService : Service() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var watchdogJob: Job? = null
+
+    /** 上次发「读取端静默」提醒的时间，1 小时内不重复打扰。 */
+    @Volatile private var lastSilentNotifyAt = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i(TAG, "服务启动：${intent?.action ?: "(no action)"}")
+        SyncEngine.get(this)
         startAsForeground()
+        startWatchdog()
         return START_STICKY
+    }
+
+    /**
+     * 看门狗：每隔一个同步间隔问一次读取端是否在线。
+     *
+     * 背景：读取端寄生在 vivo 健康进程里，vivo 健康被系统杀掉，后台就读不到
+     * 数据。发现静默后做两件事：用 Root 把 vivo 健康加进系统后台白名单
+     * （一天最多一次），再发一条通知提醒用户点开 vivo 健康恢复同步。
+     * 用户选了「仅手动」时不自动检查，尊重这个选择。
+     */
+    private fun startWatchdog() {
+        if (watchdogJob?.isActive == true) return
+        watchdogJob = serviceScope.launch {
+            while (isActive) {
+                val intervalMin = Settings.intervalMinutes(this@SyncService)
+                if (intervalMin <= 0) {
+                    delay(60 * 60_000L)
+                    continue
+                }
+                delay(intervalMin * 60_000L)
+                if (!Settings.keepAlive(this@SyncService)) continue
+                SyncEngine.pingReader()
+                delay(30_000)
+                val silentMs = System.currentTimeMillis() - SyncEngine.lastHookSeenAt()
+                if (silentMs > intervalMin * 60_000L) {
+                    SyncEngine.noteHookSilent()
+                    val wl = VivoHealthKeepAlive.ensureWhitelisted(this@SyncService)
+                    SyncEngine.logLine("读取端已静默 ${silentMs / 60_000} 分钟，已尝试恢复：$wl")
+                    notifyReaderSilent()
+                }
+            }
+        }
+    }
+
+    /** 提醒用户打开一次 vivo 健康，点通知就能直接打开。 */
+    private fun notifyReaderSilent() {
+        val now = System.currentTimeMillis()
+        if (now - lastSilentNotifyAt < 60 * 60_000L) return
+        lastSilentNotifyAt = now
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(SILENT_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        SILENT_CHANNEL_ID, "读取端提醒", NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = "vivo 健康不在后台、读不到数据时提醒一次"
+                        setShowBadge(false)
+                    }
+                )
+            }
+            val launch = packageManager
+                .getLaunchIntentForPackage(VivoHealthKeepAlive.TARGET_PACKAGE) ?: return
+            nm.notify(
+                SILENT_NOTIFICATION_ID,
+                Notification.Builder(this, SILENT_CHANNEL_ID)
+                    .setContentTitle("VHSync：读取端已静默")
+                    .setContentText("vivo 健康不在后台，读不到新数据。点我打开 vivo 健康恢复同步。")
+                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setContentIntent(
+                        PendingIntent.getActivity(
+                            this,
+                            0,
+                            launch,
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        )
+                    )
+                    .setAutoCancel(true)
+                    .build()
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "发送静默提醒失败", t)
+        }
     }
 
     private fun startAsForeground() {
@@ -82,6 +170,8 @@ class SyncService : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "服务销毁")
+        watchdogJob?.cancel()
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -89,6 +179,8 @@ class SyncService : Service() {
         private const val TAG = "VHSyncService"
         private const val CHANNEL_ID = "ohsync_background"
         private const val NOTIFICATION_ID = 1001
+        private const val SILENT_CHANNEL_ID = "ohsync_reader_silent"
+        private const val SILENT_NOTIFICATION_ID = 1002
 
         /**
          * 启动常驻服务。

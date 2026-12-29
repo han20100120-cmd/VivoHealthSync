@@ -148,7 +148,23 @@ object SyncEngine {
     fun syncedCount(): Long = _status.value.syncedCount
 
     fun noteHookSeen() {
+        lastHookSeen = System.currentTimeMillis()
         _status.value = _status.value.copy(hookConnected = true)
+    }
+
+    /** 读取端上次回话的时间（0 表示从未回话）。看门狗据此判断它是否静默。 */
+    @Volatile private var lastHookSeen = 0L
+
+    fun lastHookSeenAt(): Long = lastHookSeen
+
+    /** 看门狗确认读取端已静默：把状态打回未就绪，界面会重新显示红字提示。 */
+    fun noteHookSilent() {
+        _status.value = _status.value.copy(hookConnected = false)
+    }
+
+    /** 给看门狗 / 设置页写一行日志（显示在运行日志卡里）。 */
+    fun logLine(line: String) {
+        log(line)
     }
 
     fun notePermission(granted: Boolean) {

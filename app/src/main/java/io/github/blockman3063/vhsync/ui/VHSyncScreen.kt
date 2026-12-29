@@ -69,10 +69,13 @@ import io.github.blockman3063.vhsync.core.Settings
 import io.github.blockman3063.vhsync.core.SyncEngine
 import io.github.blockman3063.vhsync.core.SyncStatus
 import io.github.blockman3063.vhsync.core.TriggerSender
+import io.github.blockman3063.vhsync.core.VivoHealthKeepAlive
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val TIME_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
@@ -321,6 +324,14 @@ fun VHSyncScreen() {
                                 onInterval = { interval = it; Settings.setIntervalMinutes(ctx, it) },
                                 onWindow = { window = it; Settings.setWindowDays(ctx, it) },
                                 onKeepAlive = { keepAlive = it; Settings.setKeepAlive(ctx, it) },
+                                onWhitelist = {
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            VivoHealthKeepAlive.ensureWhitelisted(ctx, force = true)
+                                        }
+                                        SyncEngine.logLine(result)
+                                    }
+                                },
                             )
                         }
                         item { LogCard(showLogs, logs) { showLogs = !showLogs } }
@@ -469,7 +480,8 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
         if (!status.hookConnected) {
             Text(
                 "读取端未响应。请确认：LSPosed 里已启用本模块、作用域勾选了「vivo 健康」，" +
-                    "然后打开一次 vivo 健康。",
+                    "然后打开一次 vivo 健康。已开常驻时服务会定时检查，发现静默会自动" +
+                    "加白名单并提醒你；也可以去设置页点「一键加白名单」。",
                 style = glassBodyStyle(),
                 color = GlassRed,
             )
@@ -533,6 +545,7 @@ private fun IntervalCard(
     onInterval: (Int) -> Unit,
     onWindow: (Int) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
+    onWhitelist: () -> Unit,
 ) {
     val dark = isSystemInDarkTheme()
     GlassCard {
@@ -591,6 +604,26 @@ private fun IntervalCard(
                 ),
             )
         }
+
+        Text("vivo 健康后台保活", style = glassBodyStyle())
+        Text(
+            "读取端寄生在 vivo 健康进程里：它被系统杀掉，后台就读不到数据，" +
+                "手表的新数据也同步不到手机上。下面这个按钮用 Root 把 vivo 健康" +
+                "加进系统后台白名单（省电白名单、待机桶、后台运行）。另外还要在" +
+                "手机设置里开：vivo 健康自启动、后台耗电管理允许后台运行、" +
+                "多任务界面锁定 vivo 健康。常驻服务每隔一个同步间隔会检查一次，" +
+                "发现读取端静默会自动加白名单并提醒你打开一次 vivo 健康。",
+            style = glassCaptionStyle(),
+        )
+        OutlinedButton(
+            onClick = onWhitelist,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+        ) { Text("一键加白名单（需 Root）") }
+        Text(
+            "结果会写进下面的运行日志。",
+            style = glassCaptionStyle(),
+        )
     }
 }
 
