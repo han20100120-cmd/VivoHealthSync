@@ -2,31 +2,25 @@ package io.github.blockman3063.vhsync.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,26 +45,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import io.github.blockman3063.vhsync.core.HcClient
 import io.github.blockman3063.vhsync.core.PreviewSnapshot
 import io.github.blockman3063.vhsync.core.PreviewStore
@@ -82,6 +77,7 @@ import io.github.blockman3063.vhsync.core.TriggerSender
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 private val TIME_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
@@ -93,18 +89,29 @@ private val CLOCK_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
 /**
- * iOS 26 Liquid Glass 风格重设计。
+ * iOS 26 Liquid Glass 风格。
  *
- * 视觉语言：浅灰底 + 白色半透明磨砂玻璃卡片 + 蓝色 / 薄荷绿点缀，
- * 底部是悬浮胶囊形液态玻璃导航栏（不贴底），卡片轻量化、大量留白。
+ * 底部导航栏：独立悬浮胶囊，不贴底、不随手拖动移位；左右滑动内容区
+ * （HorizontalPager）即可切换页面，点导航栏也能切换。导航栏用 Haze
+ * 做真实 backdrop blur：背景内容透过玻璃呈现并产生景深模糊，再叠加
+ * 顶部高光、斜向反光、柔和阴影，营造液态玻璃的折射感。
+ * Android 没有 iOS 的原生 Liquid Glass API，这里用 Haze 自定义实现。
+ * 配色以黑白灰为主（只留红色作错误提示），适配浅色 / 深色模式。
  * 功能不变：vivo 健康 → Health Connect 单向同步，不做双向同步。
  */
 
-// ── Liquid Glass 色板 ───────────────────────────────────────────────
+// ── 液态玻璃色板（黑白灰为主） ──────────────────────────────────────
 private val GlassRed = Color(0xFFFF3B30)
 private val GlassInk = Color(0xFF1C1C1E)
-private val GlassSecondary = Color(0xFF8E8E93)
-private val GlassCard = Color.White.copy(alpha = 0.58f)
+private val GlassSecondaryLight = Color(0xFF8E8E93)
+private val GlassSecondaryDark = Color(0xFF98989D)
+
+@Composable
+private fun inkColor() = if (isSystemInDarkTheme()) Color.White else GlassInk
+
+@Composable
+private fun secondaryColor() =
+    if (isSystemInDarkTheme()) GlassSecondaryDark else GlassSecondaryLight
 
 private enum class GlassTab(val label: String, val icon: ImageVector) {
     Sync("同步", Icons.Filled.Refresh),
@@ -115,21 +122,29 @@ private enum class GlassTab(val label: String, val icon: ImageVector) {
 /** 半透明磨砂玻璃卡：圆角 28dp、柔和阴影、顶部高光，几乎没有硬边框。 */
 @Composable
 private fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
     Box(
         modifier = modifier
             .shadow(
                 elevation = 10.dp,
                 shape = RoundedCornerShape(28.dp),
-                ambientColor = Color.Black.copy(alpha = 0.08f),
+                ambientColor = Color.Black.copy(alpha = if (dark) 0.25f else 0.08f),
                 spotColor = Color.Black.copy(alpha = 0.06f),
             )
             .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.72f),
-                        Color.White.copy(alpha = 0.50f),
-                    )
+                    if (dark) {
+                        listOf(
+                            Color.White.copy(alpha = 0.14f),
+                            Color.White.copy(alpha = 0.08f),
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.72f),
+                            Color.White.copy(alpha = 0.50f),
+                        )
+                    }
                 )
             )
             .padding(20.dp)
@@ -139,7 +154,7 @@ private fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> 
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.9f))
+                .background(Color.White.copy(alpha = if (dark) 0.35f else 0.9f))
         )
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     }
@@ -148,14 +163,15 @@ private fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> 
 @Composable
 private fun glassTitleStyle() = MaterialTheme.typography.titleMedium.copy(
     fontWeight = FontWeight.SemiBold,
-    color = GlassInk,
+    color = inkColor(),
 )
 
 @Composable
-private fun glassBodyStyle() = MaterialTheme.typography.bodyMedium.copy(color = GlassInk)
+private fun glassBodyStyle() = MaterialTheme.typography.bodyMedium.copy(color = inkColor())
 
 @Composable
-private fun glassCaptionStyle() = MaterialTheme.typography.bodySmall.copy(color = GlassSecondary)
+private fun glassCaptionStyle() =
+    MaterialTheme.typography.bodySmall.copy(color = secondaryColor())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,53 +201,65 @@ fun VHSyncScreen() {
         SyncEngine.pingReader()
     }
 
-    // 悬浮栏可拖动：手指按住拖动即可把它移到屏幕任意位置，松手停在原地。
-    // 拖动范围限制在屏幕内，不会拖出屏幕外。
-    val density = LocalDensity.current
-    var barOffset by remember { mutableStateOf(Offset.Zero) }
+    val dark = isSystemInDarkTheme()
+    // 液态玻璃的模糊源：内容区；模糊效果：悬浮导航栏。
+    val hazeState = remember { HazeState() }
+    val pagerState = rememberPagerState(
+        initialPage = 0,
+        pageCount = { GlassTab.entries.size },
+    )
+    val scope = rememberCoroutineScope()
 
-    BoxWithConstraints(
+    // 左右滑动切换页面时，同步导航栏的选中态。
+    LaunchedEffect(pagerState.currentPage) {
+        tab = GlassTab.entries[pagerState.currentPage]
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFFF5F5F7), Color(0xFFEDEDEF), Color(0xFFF5F5F7))
+                    if (dark) {
+                        listOf(Color(0xFF1C1C1E), Color(0xFF2C2C2E), Color(0xFF1C1C1E))
+                    } else {
+                        listOf(Color(0xFFF5F5F7), Color(0xFFEDEDEF), Color(0xFFF5F5F7))
+                    }
                 )
             )
     ) {
-        val maxWpx = with(density) { maxWidth.toPx() }
-        val maxHpx = with(density) { maxHeight.toPx() }
-        val barWpx = maxWpx - with(density) { 48.dp.toPx() }
-        val barHpx = with(density) { 96.dp.toPx() }
-        val minX = -(maxWpx - barWpx) / 2f
-        val maxX = (maxWpx - barWpx) / 2f
-        val minY = -(maxHpx - barHpx - with(density) { 28.dp.toPx() })
-        val maxY = 0f
-        // 背景里的两团柔和色光，透过玻璃卡片产生折射感
+        // 背景里的两团柔和色光，透过玻璃产生折射感
         Box(
             modifier = Modifier
                 .size(280.dp)
                 .graphicsLayer { translationX = 260f; translationY = -60f }
                 .blur(72.dp)
-                .background(Color.White.copy(alpha = 0.55f), CircleShape)
+                .background(
+                    if (dark) Color.White.copy(alpha = 0.07f)
+                    else Color.White.copy(alpha = 0.55f),
+                    CircleShape,
+                )
         )
         Box(
             modifier = Modifier
                 .size(240.dp)
                 .graphicsLayer { translationX = -80f; translationY = 900f }
                 .blur(72.dp)
-                .background(Color(0xFFE5E5EA).copy(alpha = 0.65f), CircleShape)
+                .background(
+                    if (dark) Color.White.copy(alpha = 0.05f)
+                    else Color(0xFFE5E5EA).copy(alpha = 0.65f),
+                    CircleShape,
+                )
         )
 
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = {
-                (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 6 }) togetherWith
-                    (fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 6 })
-            },
-            label = "tab",
-            modifier = Modifier.fillMaxSize(),
-        ) { current ->
+        // 内容区：左右滑动即可切换页面（拖动切换，不用点导航栏）
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState),
+        ) { page ->
+            val current = GlassTab.entries[page]
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -241,14 +269,10 @@ fun VHSyncScreen() {
                 item { Spacer(Modifier.height(28.dp)) }
                 item {
                     Text(
-                        when (current) {
-                            GlassTab.Sync -> "同步"
-                            GlassTab.Data -> "数据"
-                            GlassTab.Settings -> "设置"
-                        },
+                        current.label,
                         fontSize = 34.sp,
                         fontWeight = FontWeight.Bold,
-                        color = GlassInk,
+                        color = inkColor(),
                     )
                 }
                 item {
@@ -282,8 +306,8 @@ fun VHSyncScreen() {
                                         onClick = { openHcAuth() },
                                         modifier = Modifier.fillMaxWidth(),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = GlassInk,
-                                            contentColor = Color.White,
+                                            containerColor = if (dark) Color.White else GlassInk,
+                                            contentColor = if (dark) Color.Black else Color.White,
                                         ),
                                         shape = RoundedCornerShape(18.dp),
                                     ) { Text("去授权") }
@@ -316,72 +340,64 @@ fun VHSyncScreen() {
             }
         }
 
-        // ── 悬浮式液态玻璃导航栏：胶囊形，不贴底，可拖动 ──
-        // 液态玻璃质感：半透明渐变 + 顶部高光 + 斜向反光 + 柔和阴影，
-        // 背景里的色光透过它会产生折射感。
+        // ── 悬浮式液态玻璃导航栏：胶囊形，不贴底，固定位置 ──
+        // 真实 backdrop blur（Haze）+ 顶部高光 + 斜向反光 + 柔和阴影，
+        // 背景内容透过玻璃呈现并产生景深模糊。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset { IntOffset(barOffset.x.roundToInt(), barOffset.y.roundToInt()) }
-                .pointerInput(maxWpx, maxHpx) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        barOffset = Offset(
-                            (barOffset.x + dragAmount.x).coerceIn(minX, maxX),
-                            (barOffset.y + dragAmount.y).coerceIn(minY, maxY),
-                        )
-                    }
-                }
+                // 底部留 28dp 安全区域，不贴合屏幕底边
                 .padding(start = 24.dp, end = 24.dp, bottom = 28.dp)
                 .shadow(
                     elevation = 18.dp,
                     shape = RoundedCornerShape(50),
-                    ambientColor = Color.Black.copy(alpha = 0.14f),
+                    ambientColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.14f),
                     spotColor = Color.Black.copy(alpha = 0.10f),
                 )
                 .clip(RoundedCornerShape(50))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.85f),
-                            Color.White.copy(alpha = 0.60f),
-                        )
-                    )
+                .hazeEffect(
+                    state = hazeState,
+                    style = HazeStyle(
+                        backgroundColor = if (dark) {
+                            Color(0xFF2C2C2E).copy(alpha = 0.45f)
+                        } else {
+                            Color.White.copy(alpha = 0.45f)
+                        },
+                        tint = HazeTint(
+                            if (dark) Color.Black.copy(alpha = 0.15f)
+                            else Color.White.copy(alpha = 0.20f)
+                        ),
+                        blurRadius = 28.dp,
+                        noiseFactor = 0f,
+                    ),
                 )
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = if (dark) 0.18f else 0.60f),
+                    shape = RoundedCornerShape(50),
+                )
+                .padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
             // 斜向反光：模拟玻璃表面的光线折射
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(32.dp)
                     .background(
                         Brush.linearGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.55f),
+                                Color.White.copy(alpha = if (dark) 0.18f else 0.55f),
                                 Color.White.copy(alpha = 0.0f),
                             )
                         )
                     )
             )
-            Column(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 拖动把手
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.18f))
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                GlassTab.entries.forEach { item ->
+                GlassTab.entries.forEachIndexed { index, item ->
                     val selected = tab == item
                     val scale by animateFloatAsState(
                         targetValue = if (selected) 1.06f else 1f,
@@ -392,10 +408,15 @@ fun VHSyncScreen() {
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .clip(RoundedCornerShape(50))
                             .background(
-                                if (selected) GlassInk.copy(alpha = 0.10f)
-                                else Color.Transparent
+                                // 选中态：液态玻璃质感的胶囊形高亮区域
+                                if (selected) {
+                                    if (dark) Color.White.copy(alpha = 0.18f)
+                                    else GlassInk.copy(alpha = 0.10f)
+                                } else Color.Transparent
                             )
-                            .clickable { tab = item }
+                            .clickable {
+                                scope.launch { pagerState.animateScrollToPage(index) }
+                            }
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                     ) {
                         Row(
@@ -405,19 +426,18 @@ fun VHSyncScreen() {
                             Icon(
                                 item.icon,
                                 contentDescription = item.label,
-                                tint = if (selected) GlassInk else GlassSecondary,
+                                tint = if (selected) inkColor() else secondaryColor(),
                                 modifier = Modifier.size(22.dp),
                             )
                             Text(
                                 item.label,
                                 fontSize = 14.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) GlassInk else GlassSecondary,
+                                color = if (selected) inkColor() else secondaryColor(),
                             )
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -426,6 +446,7 @@ fun VHSyncScreen() {
 /** 状态 + 唯一的主动作。 */
 @Composable
 private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
+    val dark = isSystemInDarkTheme()
     GlassCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -447,7 +468,7 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
             }",
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
-            color = GlassInk,
+            color = inkColor(),
         )
         Text(
             "累计写入 ${status.syncedCount} 条" +
@@ -472,9 +493,9 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
                 .fillMaxWidth()
                 .height(56.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = GlassInk,
-                contentColor = Color.White,
-                disabledContainerColor = GlassInk.copy(alpha = 0.4f),
+                containerColor = if (dark) Color.White else GlassInk,
+                contentColor = if (dark) Color.Black else Color.White,
+                disabledContainerColor = (if (dark) Color.White else GlassInk).copy(alpha = 0.4f),
             ),
             shape = RoundedCornerShape(28.dp),
         ) {
@@ -488,7 +509,6 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
             Text(
                 "已通知读取端，正在读取并写入，通常几秒内完成。",
                 style = glassCaptionStyle(),
-                color = GlassSecondary,
             )
         }
     }
@@ -497,7 +517,7 @@ private fun StatusCard(status: SyncStatus, onSync: () -> Unit) {
 /** 一个小小的状态点 + 文字。 */
 @Composable
 private fun StatusDot(label: String, ok: Boolean) {
-    val color = if (ok) GlassInk else GlassSecondary
+    val color = if (ok) inkColor() else secondaryColor()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -525,6 +545,7 @@ private fun IntervalCard(
     onWindow: (Int) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
 ) {
+    val dark = isSystemInDarkTheme()
     GlassCard {
         Text("同步设置", style = glassTitleStyle())
 
@@ -574,8 +595,8 @@ private fun IntervalCard(
                 checked = keepAlive,
                 onCheckedChange = onKeepAlive,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = GlassInk,
+                    checkedThumbColor = if (dark) Color.Black else Color.White,
+                    checkedTrackColor = if (dark) Color.White else GlassInk,
                     uncheckedThumbColor = Color.White,
                     uncheckedTrackColor = Color(0xFFE5E5EA),
                 ),
@@ -592,6 +613,7 @@ private fun ChipRow(
     selected: Int,
     onSelect: (Int) -> Unit,
 ) {
+    val dark = isSystemInDarkTheme()
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -604,17 +626,18 @@ private fun ChipRow(
                 label = { Text(label) },
                 shape = RoundedCornerShape(50),
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = GlassInk.copy(alpha = 0.10f),
-                    selectedLabelColor = GlassInk,
-                    containerColor = Color.White.copy(alpha = 0.55f),
-                    labelColor = GlassInk,
+                    selectedContainerColor = if (dark) Color.White.copy(alpha = 0.16f)
+                    else GlassInk.copy(alpha = 0.10f),
+                    selectedLabelColor = inkColor(),
+                    containerColor = Color.White.copy(alpha = if (dark) 0.10f else 0.55f),
+                    labelColor = inkColor(),
                 ),
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = value == selected,
-                    borderColor = if (value == selected) GlassInk.copy(alpha = 0.35f)
-                    else Color.White.copy(alpha = 0.8f),
-                    selectedBorderColor = GlassInk.copy(alpha = 0.35f),
+                    borderColor = if (value == selected) inkColor().copy(alpha = 0.35f)
+                    else Color.White.copy(alpha = if (dark) 0.25f else 0.8f),
+                    selectedBorderColor = inkColor().copy(alpha = 0.35f),
                     borderWidth = 1.dp,
                     selectedBorderWidth = 1.dp,
                 ),
@@ -629,6 +652,7 @@ private fun ChipRow(
  */
 @Composable
 private fun PreviewCard(ctx: android.content.Context) {
+    val dark = isSystemInDarkTheme()
     val snap by PreviewStore.snapshot.collectAsState()
     var requested by remember { mutableStateOf(false) }
 
@@ -648,8 +672,8 @@ private fun PreviewCard(ctx: android.content.Context) {
                 .fillMaxWidth()
                 .height(52.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = GlassInk,
-                contentColor = Color.White,
+                containerColor = if (dark) Color.White else GlassInk,
+                contentColor = if (dark) Color.Black else Color.White,
             ),
             shape = RoundedCornerShape(26.dp),
         ) { Text("读取预览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
@@ -694,7 +718,7 @@ private fun PreviewRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, style = glassCaptionStyle(), fontSize = 14.sp)
-        Text(value, style = glassCaptionStyle(), fontSize = 14.sp, color = GlassInk)
+        Text(value, style = glassCaptionStyle(), fontSize = 14.sp, color = inkColor())
     }
 }
 

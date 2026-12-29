@@ -72,7 +72,11 @@ dependencies {
     // Compose + Material 3
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+
+    // 真实 backdrop blur（液态玻璃底层模糊）：Haze
+    implementation("dev.chrisbanes.haze:haze:1.7.1")
 
     // Xposed（compileOnly：运行时由 LSPosed 提供）
     compileOnly("io.github.libxposed:api:102.0.0")
