@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.blockman3063.vhsync.core.HcClient
+import io.github.blockman3063.vhsync.core.LauncherIcon
 import io.github.blockman3063.vhsync.core.PreviewSnapshot
 import io.github.blockman3063.vhsync.core.PreviewStore
 import io.github.blockman3063.vhsync.core.RecordType
@@ -96,6 +97,7 @@ fun VHSyncScreen() {
     var window by remember { mutableIntStateOf(Settings.windowDays(ctx)) }
     var showLogs by remember { mutableStateOf(false) }
     var keepAlive by remember { mutableStateOf(Settings.keepAlive(ctx)) }
+    var showIcon by remember { mutableStateOf(LauncherIcon.isShown(ctx)) }
 
     // 进入页面时核对一次权限（用户可能在 Health Connect 里改过），
     // 并问一次读取端是否在线。都是事件驱动，只在界面打开时各发生一次。
@@ -146,9 +148,11 @@ fun VHSyncScreen() {
                     interval = interval,
                     window = window,
                     keepAlive = keepAlive,
+                    showIcon = showIcon,
                     onInterval = { interval = it; Settings.setIntervalMinutes(ctx, it) },
                     onWindow = { window = it; Settings.setWindowDays(ctx, it) },
                     onKeepAlive = { keepAlive = it; Settings.setKeepAlive(ctx, it) },
+                    onShowIcon = { showIcon = it; LauncherIcon.setShown(ctx, it) },
                 )
             }
             item { DataCard() }
@@ -227,9 +231,11 @@ private fun IntervalCard(
     interval: Int,
     window: Int,
     keepAlive: Boolean,
+    showIcon: Boolean,
     onInterval: (Int) -> Unit,
     onWindow: (Int) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
+    onShowIcon: (Boolean) -> Unit,
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,6 +288,29 @@ private fun IntervalCard(
                     )
                 }
                 Switch(checked = keepAlive, onCheckedChange = onKeepAlive)
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("在桌面显示图标", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (showIcon) {
+                            "关掉后桌面上就没有这个应用的图标了，同步照常进行。"
+                        } else {
+                            "图标已隐藏，同步照常进行。想再打开：点通知栏里 VHSync 的" +
+                                "常驻通知（保持后台运行开着才有）。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                Switch(checked = showIcon, onCheckedChange = onShowIcon)
             }
         }
     }

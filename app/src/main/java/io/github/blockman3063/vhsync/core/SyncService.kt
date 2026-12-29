@@ -3,6 +3,7 @@ package io.github.blockman3063.vhsync.core
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -62,6 +63,15 @@ class SyncService : Service() {
                     .setContentTitle("VHSync")
                     .setContentText("正在同步 vivo 健康数据")
                     .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    // 点通知回到主界面：桌面图标藏起来之后，这是最顺手的 reopen 入口。
+                    .setContentIntent(
+                        PendingIntent.getActivity(
+                            this,
+                            0,
+                            Intent(this, io.github.blockman3063.vhsync.ui.MainActivity::class.java),
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        )
+                    )
                     .setOngoing(true)
                     .build()
             )

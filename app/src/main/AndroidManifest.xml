@@ -88,11 +88,8 @@
         <activity
             android:name=".ui.MainActivity"
             android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
+            <!-- 注意：这里故意没有 LAUNCHER。桌面图标由下面的 LauncherAlias 提供，
+                 关掉它图标就消失（见 core/LauncherIcon.kt），同步本身不受影响。 -->
             <!--
               Health Connect 授权流程的**必需**声明：它会在弹出授权页之前先跳到
               应用自己的「用途说明」页面。缺了这段，HC 的 PermissionsActivity 会直接
@@ -105,6 +102,18 @@
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity>
+
+        <!-- 桌面入口：只是一个指向 MainActivity 的别名，开关它就是开关桌面图标。 -->
+        <activity-alias
+            android:name=".ui.LauncherAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Hook 进程把读取到的数据推给主进程；token 校验，不用自定义权限
              （com.vivo.health 是第三方应用，签名级自定义权限无法授予它） -->
